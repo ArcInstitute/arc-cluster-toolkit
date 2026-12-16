@@ -194,6 +194,19 @@ deployment_groups:
     settings:
       enable_controller_public_ips: true
       login_startup_script: $(login_setup.startup_script)
+      # Runs on every compute node (compute.d) BEFORE the nodeset startup script.
+      # The SchedMD base image ships the Parallelstore DAOS yum repo, which has
+      # returned 403 since 2026-12-15. Any boot-time dnf install (setup-raid.yml
+      # installs mdadm for /scratch on the -lssd nodesets) then fails, node setup
+      # aborts, and jobs end in NODE_FAIL after ResumeTimeout. This cluster mounts
+      # no Parallelstore, so disable the repo. Hot-fixed in GCS on 2026-12-16;
+      # this keeps a redeploy from reverting it.
+      compute_startup_script: |
+        #!/bin/bash
+        # Arc hotfix 2026-12-16 (H-0036): base-image Parallelstore repo returns 403 since
+        # 2026-12-15; any boot-time dnf install (setup-raid -> mdadm) then aborts node setup.
+        # This cluster mounts no Parallelstore, so disable the repo.
+        sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/parallelstore-v2-6-el*.repo 2>/dev/null || true
 
 - group: packer
   modules:
@@ -211,6 +224,9 @@ deployment_groups:
       startup_script: |
         #!/bin/bash
         set -e
+        # Base image's Parallelstore repo returns 403 (since 2026-12-15), which
+        # fails every dnf install below. Unused on this cluster: disable it.
+        sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/parallelstore-v2-6-el*.repo 2>/dev/null || true
         dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
         dnf -y install docker-ce docker-ce-cli containerd.io \
           docker-buildx-plugin docker-compose-plugin
